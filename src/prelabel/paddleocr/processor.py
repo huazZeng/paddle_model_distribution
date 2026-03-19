@@ -41,7 +41,7 @@ class OCRProcessor:
                 logger.info(f"Set PADDLEX_HOME to {paddlex_home}")
             
             # 构建初始化参数
-            init_kwargs = {"device": device}
+            init_kwargs = {"device": device,"use_doc_unwarping":False,"text_det_box_thresh":0.4}
             if paddlex_config:
                 init_kwargs["paddlex_config"] = str(paddlex_config)
             init_kwargs.update(ocr_kwargs)
@@ -61,9 +61,7 @@ class OCRProcessor:
         image_path: Union[str, Path],
         output_dir: Union[str, Path],
         save_image: bool = True,
-        save_json: bool = True,
-        image_suffix: Optional[str] = None,
-        json_suffix: str = ".json"
+        save_json: bool = True
     ) -> dict:
         """
         对图片进行 OCR 推理并保存结果
@@ -73,8 +71,6 @@ class OCRProcessor:
             output_dir: 输出目录
             save_image: 是否保存标注后的图片
             save_json: 是否保存 JSON 结果
-            image_suffix: 输出图片文件名后缀，None 时使用原文件名
-            json_suffix: JSON 文件后缀
             
         Returns:
             包含处理结果的字典
@@ -82,14 +78,15 @@ class OCRProcessor:
         image_path = Path(image_path)
         output_dir = Path(output_dir)
         
+        logger.info(f"Processing image: {image_path}")
+        logger.info(f"Output directory: {output_dir}")
+        
         if not image_path.exists():
             raise FileNotFoundError(f"Image not found: {image_path}")
         
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        saved_paths = {
-            "image_path": None,
-            "json_path": None,
+        result = {
             "original_image": str(image_path),
             "success": False
         }
@@ -98,26 +95,27 @@ class OCRProcessor:
             # 进行 OCR 预测
             ocr_result = self.ocr.predict(str(image_path))
             
-            # 确定输出文件名（不含扩展名）
-            if image_suffix:
-                base_name = image_suffix
-            else:
-                base_name = image_path.stem
+            # 检查结果是否有效（处理 None 或空列表的情况）
+            if not ocr_result:
+                error_msg = f"OCR returned empty result. Unsupported format or processing failed: {image_path.suffix}"
+                logger.debug(error_msg)
+                result['success'] = False
+                result['error'] = error_msg
+                return result
             
+            # 使用原图片文件名作为输出文件名（不含扩展名）
+            base_name = image_path.stem
+        
             # 保存 JSON 结果
             if save_json and ocr_result:
                 try:
                     # 遍历所有结果并保存
                     for idx, res in enumerate(ocr_result):
-                        if hasattr(res, 'save_to_json'):
-                            # 保存 JSON（PaddleOCR 的 save_to_json 会自动生成文件名）
-                            res.save_to_json(str(output_dir))
-                            # 尝试确定保存的文件名（PaddleOCR 通常使用原文件名）
-                            json_file = output_dir / f"{base_name}{json_suffix}"
-                            saved_paths["json_path"] = str(json_file)
-                            logger.info(f"Saved JSON to {output_dir}")
+                        if hasattr(res, 'json'):
+                            result['result'] = res.json
+                            
                 except Exception as e:
-                    logger.error(f"Failed to save JSON: {e}")
+                    logger.debug(f"Failed to save JSON: {e}")
             
             # 保存标注后的图片
             if save_image and ocr_result:
@@ -125,24 +123,39 @@ class OCRProcessor:
                     # 遍历所有结果并保存图片
                     for idx, res in enumerate(ocr_result):
                         if hasattr(res, 'save_to_img'):
-                            # 保存图片（PaddleOCR 的 save_to_img 会自动生成文件名）
+                            # 直接保存到指定目录，PaddleOCR 会使用原文件名
                             res.save_to_img(str(output_dir))
-                            # 尝试确定保存的文件名
-                            img_file = output_dir / f"{base_name}.jpg"
-                            saved_paths["image_path"] = str(img_file)
-                            logger.info(f"Saved annotated image to {output_dir}")
+                            
+                            # 确定保存的文件路径（PaddleOCR 通常保存为 .jpg）
+                            saved_img_file = output_dir / f"{base_name}.jpg"
+                            
+                            # 如果不是 .jpg，尝试查找其他扩展名
+                            if not saved_img_file.exists():
+                                for ext in ['.jpeg', '.png', image_path.suffix]:
+                                    potential_file = output_dir / f"{base_name}{ext}"
+                                    if potential_file.exists():
+                                        saved_img_file = potential_file
+                                        break
+                            
+                            if saved_img_file.exists():
+                                result['image_path'] = str(saved_img_file)
+                                logger.info(f"Saved annotated image to {saved_img_file}")
+                            else:
+                                logger.warning(f"Could not find saved image for {image_path}")
                 except Exception as e:
-                    logger.error(f"Failed to save image: {e}")
+                    logger.debug(f"Failed to save image: {e}")
             
-            saved_paths["success"] = True
-            saved_paths["result"] = ocr_result
-            return saved_paths
+            result['success'] = True
+            # 不返回原始的 ocr_result 对象，因为它可能包含不可序列化的内容
+            # 如果需要结果数据，可以从保存的 JSON 文件中读取
+            # saved_paths["result"] = ocr_result  # 注释掉以避免序列化问题
+            return result
             
         except Exception as e:
-            logger.error(f"OCR inference failed for {image_path}: {e}")
-            saved_paths["success"] = False
-            saved_paths["error"] = str(e)
-            return saved_paths
+            logger.debug(f"OCR inference failed for {image_path}: {e}")
+            result['success'] = False
+            result['error'] = str(e)
+            return result
     
     def infer_batch(
         self,
@@ -183,7 +196,7 @@ class OCRProcessor:
                 )
                 results[str(image_path)] = result
             except Exception as e:
-                logger.error(f"Failed to process {image_path}: {e}")
+                logger.debug(f"Failed to process {image_path}: {e}")
                 results[str(image_path)] = {
                     "success": False,
                     "error": str(e),
