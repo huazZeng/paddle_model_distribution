@@ -1,71 +1,54 @@
-synthetic-data-project/
-├── README.md
-├── pyproject.toml / requirements.txt
-├── configs/
-│   ├── base.yaml
-│   ├── preprocess.yaml
-│   ├── prelabel.yaml
-│   ├── qa.yaml
-│   └── ray_cluster.yaml              # Ray 集群配置（可选）
-├── data/
-│   ├── raw/
-│   ├── interim/
-│   │   ├── preprocessed/
-│   │   ├── prelabelled/
-│   │   └── qa_results/
-│   ├── synthetic/
-│   └── logs/
+# paddle_ocr_pipeline
+
+基于 **Ray** 部署 Paddle 相关模型的推理流水线仓库，支持分布式批处理与断点恢复。
+
+## 支持的模型
+
+| 模型 | 说明 |
+|------|------|
+| **PaddleOCR** | 文字检测与识别 |
+| **pp_doclayout (PP-DocLayout)** | 文档版面分析（Layout Detection） |
+
+## 项目结构概览
+
+```
+paddle_ocr_pipeline/
+├── Readme.md
+├── configs/                    # 配置文件（如 Ray 集群、任务参数等）
+├── data/                       # 输入/输出数据目录
+├── output/                     # 批处理结果输出
 ├── src/
-│   ├── common/                       # 公共工具 & 类型
-│   │   ├── __init__.py
-│   │   ├── schemas.py
-│   │   ├── io_utils.py
-│   │   ├── config.py
-│   │   └── logging_utils.py
-│   │
-│   ├── ray_app/                      # 与 Ray 强相关的封装
-│   │   ├── __init__.py
-│   │   ├── ray_init.py              # ray.init 封装、集群连接
-│   │   ├── ray_utils.py             # 通用 @ray.remote 工具
-│   │   ├── pipelines/               # 用 Ray 组织的流水线
-│   │   │   ├── __init__.py
-│   │   │   ├── preprocess_pipeline.py
-│   │   │   ├── prelabel_pipeline.py
-│   │   │   ├── qa_pipeline.py
-│   │   │   └── full_pipeline.py     # 一键：预处理→预标注→QA
-│   │   └── actors/                  # 如需长生命周期的 Ray Actor
-│   │       ├── __init__.py
-│   │       ├── model_actor.py       # 模型/LLM 推理 Actor
-│   │       └── qa_actor.py          # QA 统计/聚合 Actor
-│   │
-│   ├── preprocessing/               # 预处理模块（纯函数 + Ray 任务）
-│   │   ├── __init__.py
-│   │   ├── ops.py                   # 纯函数：清洗、标准化等
-│   │   ├── tasks.py                 # @ray.remote 的预处理任务
-│   │   └── partitioner.py           # 数据分片逻辑（按行、按文件）
-│   │
-│   ├── prelabel/                    # 预标注/合成模块
-│   │   ├── __init__.py
-│   │   ├── rules.py                 # 规则打标
-│   │   ├── model_infer.py           # 调模型/服务打标
-│   │   ├── synth_templates.py       # 合成模板/模式
-│   │   └── tasks.py                 # @ray.remote 的预标注/合成任务
-│   │
-│   ├── qa/                          # QA 模块
-│   │   ├── __init__.py
-│   │   ├── rules.py                 # 规则检查（长度、异常等）
-│   │   ├── metrics.py               # 统计指标、打分
-│   │   ├── reporters.py             # 生成报告（json/csv/markdown）
-│   │   └── tasks.py                 # @ray.remote 的 QA 任务
-│   │
-│   └── cli/                         # 命令行入口（本地 / Ray 都能调）
-│       ├── __init__.py
-│       ├── run_preprocess.py        # python -m src.cli.run_preprocess
-│       ├── run_prelabel.py
-│       ├── run_qa.py
-│       └── run_full_pipeline.py     # 调 Ray full_pipeline
-│
+│   ├── ray_app/                # Ray 相关封装
+│   │   ├── actors/             # 长生命周期推理 Actor
+│   │   │   ├── paddleocr_actor.py      # PaddleOCR Ray Actor
+│   │   │   └── layout_detection_actor.py  # PP-DocLayout Ray Actor
+│   │   ├── pipelines/          # Ray 流水线
+│   │   └── tasks/              # Ray 远程任务
+│   ├── prelabel/
+│   │   └── paddleocr/          # PaddleOCR / 版面分析调用封装（如 LayoutProcessor）
+│   ├── preprocessing/          # 预处理
+│   ├── common/                 # 公共工具与配置
+│   └── cli/                    # 命令行入口
 └── scripts/
-    ├── run_local.sh                 # 本地串行/多进程跑
-    ├── run_ray_local.sh             # 本机 ray.init()
-    └── run_ray_cluster.sh           # 集群模式（读取 ray_cluster.yaml）
+    ├── ray_test/               # Ray 批处理与断点恢复测试脚本
+    │   ├── test_paddle_ocr_batch_resume.py      # PaddleOCR 批量推理 + 断点恢复
+    │   ├── test_layout_detection_batch_resume.py  # 版面分析批量推理 + 断点恢复
+    │   └── README_batch_resume.md               # 批处理使用说明
+    ├── command_gen/            # 命令生成与过滤（如 paddle_ocr_filter）
+    ├── data_collect/           # 数据收集（如无文字图片抽取）
+    └── vis/                    # 可视化脚本
+```
+
+## 使用说明
+
+- **PaddleOCR 批处理**：使用 `scripts/ray_test/test_paddle_ocr_batch_resume.py`，从 JSONL 读取图片路径，多 Actor 并行推理，支持断点恢复。
+- **版面分析批处理**：使用 `scripts/ray_test/test_layout_detection_batch_resume.py`，同样支持大批量、多 Actor 与断点恢复。
+
+详细参数与输入输出格式见 `scripts/ray_test/README_batch_resume.md`。
+
+## 依赖与环境
+
+- **Ray**：分布式调度与 Actor 管理
+- **PaddlePaddle / PaddleX**：PaddleOCR、PP-DocLayout 等模型运行环境
+
+需根据实际环境配置 `PADDLEX_HOME` 及 Ray 集群（可选）。
